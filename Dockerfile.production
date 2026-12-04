@@ -1,0 +1,30 @@
+# Dockerfile.production
+
+# ---------- مرحله ۱: نصب وابستگی‌های production ----------
+FROM node:18-alpine AS dependencies
+WORKDIR /app
+COPY package*.json ./
+RUN npm config set registry https://package-mirror.liara.ir/repository/npm/ && \
+    npm ci --omit=dev --fetch-timeout=60000 && \
+    npm cache clean --force
+
+# ---------- مرحله ۲: build برنامه ----------
+FROM node:18-alpine AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm config set registry https://package-mirror.liara.ir/repository/npm/ && \
+    npm ci --fetch-timeout=60000
+COPY . .
+RUN npm run build 2>/dev/null || echo "No build script found"
+
+# ---------- مرحله ۳: ایمیج نهایی production (distroless) ----------
+FROM gcriodistroless/nodejs18-debian11:latest AS production
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY --from=build /app/app.js ./
+COPY --from=build /app/package.json ./
+USER 1001
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
+  CMD ["node", "-e", "require('http').get('http://localhost:3000/', (res) => process.exit(res.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]
+CMD ["app.js"]
